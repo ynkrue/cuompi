@@ -26,6 +26,7 @@
  *                         reserved.
  * Copyright (c) 2023      Advanced Micro Devices, Inc. All rights reserved.
  * Copyright (c) 2024-2026 NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2026      Yannik Ruefenacht.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -72,6 +73,11 @@ OMPI_DECLSPEC OBJ_CLASS_DECLARATION(ompi_communicator_t);
 #define OMPI_COMM_PML_ADDED    0x00001000 /**< set only after pml add_comm() */
 #define OMPI_COMM_MAPBY_NODE   0x00008000
 #define OMPI_COMM_GLOBAL_INDEX 0x00010000
+
+/* Communicator GPU feature requests. */
+#define OMPI_COMM_GPU_FEATURE_NCCL           0x00000001u
+#define OMPI_COMM_GPU_FEATURE_NVSHMEM        0x00000002u
+#define OMPI_COMM_GPU_FEATURE_STREAM_ORDERED 0x00000004u
 
 /* some utility #defines */
 #define OMPI_COMM_IS_INTER(comm) ((comm)->c_flags & OMPI_COMM_INTER)
@@ -358,6 +364,8 @@ struct ompi_communicator_t {
     /** Force errors to collective pt2pt operations? */
     bool                     coll_revoked;
 #endif /* OPAL_ENABLE_FT_MPI */
+
+    uint32_t c_gpu_features;
 };
 typedef struct ompi_communicator_t ompi_communicator_t;
 
@@ -1026,6 +1034,13 @@ OMPI_DECLSPEC int ompi_comm_idup (ompi_communicator_t *comm, ompi_communicator_t
 OMPI_DECLSPEC int ompi_comm_dup_with_info (ompi_communicator_t *comm, opal_info_t *info,
                                            ompi_communicator_t **newcomm,
                                            bool inherit_cached_info);
+
+/**
+ * Duplicate an intracommunicator, preserving its info settings and adding one
+ * GPU feature request before collective selection. The caller checks support.
+ */
+OMPI_DECLSPEC int ompi_comm_dup_with_gpu_feature (ompi_communicator_t *comm, uint32_t gpu_feature,
+                                                ompi_communicator_t **newcomm);
 
 /**
  * dup a communicator (non-blocking) with info.

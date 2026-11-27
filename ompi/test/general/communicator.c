@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2026      Yannik Ruefenacht.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -10,9 +11,9 @@
 
 /*
  * Unit test for the ompi/communicator layer (comm.c, comm_init.c,
- * comm_cid.c, ...).  Exercised through the public MPI communicator API
- * after a full singleton MPI_Init.  All operations are valid for a
- * size-1 (singleton) communicator, so no launcher is required.
+ * comm_cid.c, ...).  Exercises the public MPI communicator API and
+ * internal GPU feature inheritance after MPI_Init. All operations are valid
+ * for a size-1 (singleton) communicator, so no launcher is required.
  *
  * Note: the library is compiled with -DNDEBUG, so assert() is a no-op
  * here -- all verification must go through test_verify().
@@ -25,6 +26,11 @@
 #include "support.h"
 
 #include "mpi.h"
+
+#ifndef MPI_ABI
+#include "ompi/communicator/communicator.h"
+static void test_gpu_feature_inheritance(void);
+#endif
 
 static void test_rank_size(void);
 static void test_dup(void);
@@ -54,6 +60,9 @@ int main(int argc, char *argv[])
     test_info();
     test_attributes();
     test_misc();
+#ifndef MPI_ABI
+    test_gpu_feature_inheritance();
+#endif
 
     int r = test_finalize();
     MPI_Finalize();
@@ -85,6 +94,10 @@ static void test_dup(void)
     int rc = MPI_Comm_dup(MPI_COMM_WORLD, &dup);
     test_verify("Comm_dup succeeds", MPI_SUCCESS == rc);
     test_verify("dup is not NULL", MPI_COMM_NULL != dup);
+#ifndef MPI_ABI
+    test_verify("ordinary Comm_dup has no GPU features",
+                MPI_COMM_NULL != dup && 0 == dup->c_gpu_features);
+#endif
 
     int size = -1;
     MPI_Comm_size(dup, &size);
@@ -295,3 +308,102 @@ static void test_misc(void)
     test_verify("Comm_get_parent succeeds", MPI_SUCCESS == rc);
     test_verify("singleton has no parent (MPI_COMM_NULL)", MPI_COMM_NULL == parent);
 }
+
+#ifndef MPI_ABI
+static void test_gpu_feature_inheritance(void)
+{
+    test_verify("WORLD has no GPU features", 0 == MPI_COMM_WORLD->c_gpu_features);
+    test_verify("SELF has no GPU features", 0 == MPI_COMM_SELF->c_gpu_features);
+
+    MPI_Comm parent = MPI_COMM_NULL, nccl = MPI_COMM_NULL, stream = MPI_COMM_NULL;
+    MPI_Comm nvshmem = MPI_COMM_NULL;
+    int dims[] = {1}, periods[] = {0};
+    int rc = MPI_Cart_create(MPI_COMM_SELF, 1, dims, periods, 0, &parent);
+    test_verify("create a Cartesian GPU feature parent", MPI_SUCCESS == rc);
+    if (MPI_SUCCESS != rc) {
+        return;
+    }
+
+    MPI_Info info = MPI_INFO_NULL;
+    MPI_Info_create(&info);
+    MPI_Info_set(info, "ompi_assert_lazy_barrier", "true");
+    rc = MPI_Comm_set_info(parent, info);
+    test_verify("set GPU feature parent info", MPI_SUCCESS == rc);
+    MPI_Info_free(&info);
+
+    int keyval = MPI_KEYVAL_INVALID, value = 42;
+    MPI_Comm_create_keyval(copy_fn, delete_fn, &keyval, NULL);
+    MPI_Comm_set_attr(parent, keyval, &value);
+    MPI_Comm_set_errhandler(parent, MPI_ERRORS_RETURN);
+
+    rc = ompi_comm_dup_with_gpu_feature(parent, OMPI_COMM_GPU_FEATURE_NCCL, &nccl);
+    test_verify("derive NCCL feature communicator", MPI_SUCCESS == rc);
+    if (MPI_SUCCESS == rc) {
+        rc = ompi_comm_dup_with_gpu_feature(nccl, OMPI_COMM_GPU_FEATURE_STREAM_ORDERED, &stream);
+        test_verify("derive stream-ordered NCCL feature communicator", MPI_SUCCESS == rc);
+        rc = ompi_comm_dup_with_gpu_feature(nccl, OMPI_COMM_GPU_FEATURE_NVSHMEM, &nvshmem);
+        test_verify("derive NVSHMEM NCCL feature communicator", MPI_SUCCESS == rc);
+    }
+    test_verify("Cartesian parent has no GPU features", 0 == parent->c_gpu_features);
+    if (MPI_COMM_NULL != nccl) {
+        test_verify("NCCL parent retains only NCCL",
+                    OMPI_COMM_GPU_FEATURE_NCCL == nccl->c_gpu_features);
+        MPI_Comm dup = MPI_COMM_NULL;
+        rc = MPI_Comm_dup(nccl, &dup);
+        test_verify("Comm_dup copies GPU features",
+                    MPI_SUCCESS == rc && MPI_COMM_NULL != dup
+                    && nccl->c_gpu_features == dup->c_gpu_features);
+        if (MPI_COMM_NULL != dup) {
+            MPI_Comm_free(&dup);
+        }
+        MPI_Request request = MPI_REQUEST_NULL;
+        rc = MPI_Comm_idup(nccl, &dup, &request);
+        if (MPI_SUCCESS == rc) {
+            rc = MPI_Wait(&request, MPI_STATUS_IGNORE);
+        }
+        test_verify("Comm_idup copies GPU features",
+                    MPI_SUCCESS == rc && MPI_COMM_NULL != dup
+                    && nccl->c_gpu_features == dup->c_gpu_features);
+        if (MPI_COMM_NULL != dup && MPI_SUCCESS == rc) {
+            MPI_Comm_free(&dup);
+        }
+    }
+    if (MPI_COMM_NULL != stream) {
+        test_verify("stream child combines features", (OMPI_COMM_GPU_FEATURE_NCCL
+                    | OMPI_COMM_GPU_FEATURE_STREAM_ORDERED) == stream->c_gpu_features);
+
+        int topo = MPI_UNDEFINED;
+        rc = MPI_Topo_test(stream, &topo);
+        test_verify("stream child retains Cartesian topology",
+                    MPI_SUCCESS == rc && MPI_CART == topo);
+
+        MPI_Errhandler handler = MPI_ERRHANDLER_NULL;
+        rc = MPI_Comm_get_errhandler(stream, &handler);
+        test_verify("stream child retains parent error handler",
+                    MPI_SUCCESS == rc && MPI_ERRORS_RETURN == handler);
+        if (MPI_ERRHANDLER_NULL != handler) {
+            MPI_Errhandler_free(&handler);
+        }
+
+        void *attr = NULL;
+        int flag = 0;
+        rc = MPI_Comm_get_attr(stream, keyval, &attr, &flag);
+        test_verify("stream child retains parent attribute",
+                    MPI_SUCCESS == rc && flag && &value == attr);
+
+        test_verify("stream child applies inherited info",
+                    OMPI_COMM_CHECK_ASSERT_LAZY_BARRIER(stream));
+        MPI_Comm_free(&stream);
+    }
+    if (MPI_COMM_NULL != nvshmem) {
+        test_verify("NVSHMEM child combines features", (OMPI_COMM_GPU_FEATURE_NCCL
+                    | OMPI_COMM_GPU_FEATURE_NVSHMEM) == nvshmem->c_gpu_features);
+        MPI_Comm_free(&nvshmem);
+    }
+    if (MPI_COMM_NULL != nccl) {
+        MPI_Comm_free(&nccl);
+    }
+    MPI_Comm_free(&parent);
+    MPI_Comm_free_keyval(&keyval);
+}
+#endif

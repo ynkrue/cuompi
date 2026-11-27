@@ -31,6 +31,7 @@
  * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * Copyright (c) 2026      Musawer Ahmad Saqif.  All rights reserved.
+ * Copyright (c) 2026      Yannik Ruefenacht.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -223,7 +224,7 @@ static int ompi_comm_copy_topo (ompi_communicator_t *oldcomm,
 /* idup with local group and info. the local group support is provided to support ompi_comm_set_nb */
 static int ompi_comm_idup_internal (ompi_communicator_t *comm, ompi_group_t *group, ompi_group_t *remote_group,
                                     opal_info_t *info, ompi_communicator_t **newcomm, uint32_t flags,
-                                    ompi_request_t **req);
+                                    uint32_t gpu_features, ompi_request_t **req);
 
 
 static int ompi_comm_get_rprocs (ompi_communicator_t *local_comm, ompi_communicator_t *bridge_comm,
@@ -371,7 +372,7 @@ int ompi_comm_set_nb (ompi_communicator_t **ncomm, ompi_communicator_t *oldcomm,
             /* NTH: use internal idup function that takes a local group argument */
             ompi_comm_idup_internal (old_localcomm, newcomm->c_local_group, NULL, NULL,
                                      &newcomm->c_local_comm,
-                                     flags & OMPI_COMM_SET_FLAG_FT_CID, req);
+                                     flags & OMPI_COMM_SET_FLAG_FT_CID, 0, req);
             if (NULL != newcomm->c_local_comm
                 && !OMPI_COMM_IS_INTRINSIC(newcomm->c_local_comm)) {
                 OBJ_RETAIN(newcomm->c_local_comm);
@@ -1792,8 +1793,9 @@ int ompi_comm_dup ( ompi_communicator_t * comm, ompi_communicator_t **newcomm )
 /**********************************************************************/
 /**********************************************************************/
 /**********************************************************************/
-int ompi_comm_dup_with_info ( ompi_communicator_t * comm, opal_info_t *info,
-                              ompi_communicator_t **newcomm, bool inherit_cached_info )
+static int ompi_comm_dup_internal (ompi_communicator_t *comm, opal_info_t *info,
+                                   ompi_communicator_t **newcomm, bool inherit_cached_info,
+                                   uint32_t gpu_feature)
 {
     ompi_communicator_t *newcomp = NULL;
     ompi_group_t *remote_group = NULL;
@@ -1821,6 +1823,10 @@ int ompi_comm_dup_with_info ( ompi_communicator_t * comm, opal_info_t *info,
         return rc;
     }
 
+    if (inherit_cached_info) {
+        newcomp->c_gpu_features = comm->c_gpu_features | gpu_feature;
+    }
+
     /* Determine context id. It is identical to f_2_c_handle */
     rc = ompi_comm_nextcid (newcomp, comm, NULL, NULL, NULL, false, mode);
     if ( OMPI_SUCCESS != rc ) {
@@ -1833,8 +1839,12 @@ int ompi_comm_dup_with_info ( ompi_communicator_t * comm, opal_info_t *info,
 	     ompi_comm_print_cid (newcomp), ompi_comm_print_cid (comm));
 
     // Copy info if there is one.
-    if (info) {
-        opal_infosubscribe_change_info (&newcomp->super, info);
+    if (NULL != info) {
+        rc = opal_infosubscribe_change_info (&newcomp->super, info);
+        if (0 != gpu_feature && OMPI_SUCCESS != rc) {
+            OBJ_RELEASE(newcomp);
+            return rc;
+        }
     }
     ompi_info_memkind_assert_type type;
     ompi_info_memkind_copy_or_set (&comm->instance->super, &newcomp->super, info, &type);
@@ -1851,6 +1861,38 @@ int ompi_comm_dup_with_info ( ompi_communicator_t * comm, opal_info_t *info,
 
     *newcomm = newcomp;
     return MPI_SUCCESS;
+}
+
+int ompi_comm_dup_with_info (ompi_communicator_t *comm, opal_info_t *info,
+                             ompi_communicator_t **newcomm, bool inherit_cached_info)
+{
+    return ompi_comm_dup_internal (comm, info, newcomm, inherit_cached_info, 0);
+}
+
+int ompi_comm_dup_with_gpu_feature (ompi_communicator_t *comm, uint32_t gpu_feature,
+                                    ompi_communicator_t **newcomm)
+{
+    opal_info_t *info = NULL;
+    *newcomm = MPI_COMM_NULL;
+
+    // Snapshot the parent's hints so the child can apply them to its own subscribers.
+    if (NULL != comm->super.s_info) {
+        info = OBJ_NEW(opal_info_t);
+        if (NULL == info) {
+            return OMPI_ERR_OUT_OF_RESOURCE;
+        }
+        int rc = opal_info_dup (comm->super.s_info, &info);
+        if (OMPI_SUCCESS != rc) {
+            OBJ_RELEASE(info);
+            return rc;
+        }
+    }
+
+    int rc = ompi_comm_dup_internal (comm, info, newcomm, true, gpu_feature);
+    if (NULL != info) {
+        OBJ_RELEASE(info);
+    }
+    return rc;
 }
 
 struct ompi_comm_idup_with_info_context_t {
@@ -1921,13 +1963,14 @@ int ompi_comm_idup (ompi_communicator_t *comm, ompi_communicator_t **newcomm, om
 
 int ompi_comm_idup_with_info (ompi_communicator_t *comm, opal_info_t *info, ompi_communicator_t **newcomm, ompi_request_t **req)
 {
-    return ompi_comm_idup_internal (comm, comm->c_local_group, comm->c_remote_group, info, newcomm, 0, req);
+    return ompi_comm_idup_internal (comm, comm->c_local_group, comm->c_remote_group, info, newcomm,
+                                    0, comm->c_gpu_features, req);
 }
 
 /* NTH: we need a way to idup with a smaller local group so this function takes a local group */
 static int ompi_comm_idup_internal (ompi_communicator_t *comm, ompi_group_t *group, ompi_group_t *remote_group,
                                     opal_info_t *info, ompi_communicator_t **newcomm, uint32_t flags,
-                                    ompi_request_t **req)
+                                    uint32_t gpu_features, ompi_request_t **req)
 {
     ompi_comm_idup_with_info_context_t *context;
     ompi_comm_request_t *request;
@@ -1979,6 +2022,7 @@ static int ompi_comm_idup_internal (ompi_communicator_t *comm, ompi_group_t *gro
     // Copy info if there is one.
     {
         ompi_communicator_t *newcomp = context->newcomp;
+        newcomp->c_gpu_features = gpu_features;
         if (info) {
             opal_infosubscribe_change_info (&newcomp->super, info);
         }

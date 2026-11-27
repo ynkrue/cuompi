@@ -28,6 +28,7 @@
  * Copyright (c) 2023-2024 Advanced Micro Devices, Inc. All rights reserved.
  * Copyright (c) 2023-2026 NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2025      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2026      Yannik Ruefenacht.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -484,6 +485,7 @@ static void ompi_comm_construct(ompi_communicator_t* comm)
     comm->c_nbc_tag      = MCA_COLL_BASE_TAG_NONBLOCKING_BASE;
     comm->instance       = NULL;
     comm->c_index_vec    = NULL;
+    comm->c_gpu_features = 0;
 
     /*
      * magic numerology - see TOPDIR/ompi/include/mpif-values.py
