@@ -44,6 +44,10 @@ functions it offers:
   ``MPIX_Comm_*`` functions and ``MPIX_ERR_*`` error codes for writing
   fault-tolerant MPI applications.
 
+* :doc:`gpu </features/extension-gpu>` provides C entry points for
+  requesting GPU features on a new communicator. The constructors
+  currently report ``MPI_ERR_UNSUPPORTED_OPERATION``.
+
 * :doc:`shortfloat </features/extension-shortfloat>`: Provides MPI
   datatypes corresponding to short / half-precision floating point C
   and C++ language types, when such types are available.
@@ -56,6 +60,7 @@ functions it offers:
    :hidden:
 
    extension-affinity
+   extension-gpu
    extension-shortfloat
    extension-example
 

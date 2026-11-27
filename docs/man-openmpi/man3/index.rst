@@ -553,6 +553,9 @@ MPI API manual pages (section 3)
    MPI_Wtime.3.rst
    MPIX_Comm_ack_failed.3.rst
    MPIX_Comm_agree.3.rst
+   MPIX_Comm_create_nccl.3.rst
+   MPIX_Comm_create_nvshmem.3.rst
+   MPIX_Comm_create_stream_ordered.3.rst
    MPIX_Comm_get_failed.3.rst
    MPIX_Comm_iagree.3.rst
    MPIX_Comm_ishrink.3.rst

@@ -96,3 +96,10 @@ feature macro documented in the relevant man page (for example,
 ```
 
 In the catalog these records have `"kind": "extension"`.
+
+The `gpu` extension provides `MPIX_Comm_create_nccl`,
+`MPIX_Comm_create_nvshmem`, and `MPIX_Comm_create_stream_ordered` through
+the Open MPI C ABI. `OMPI_HAVE_MPI_EXT_GPU` indicates that these entry
+points are available. They currently report
+`MPI_ERR_UNSUPPORTED_OPERATION` on valid calls, with an output handle
+of `MPI_COMM_NULL`.

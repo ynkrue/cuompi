@@ -2,6 +2,7 @@
 # Copyright (c) 2022 Cisco Systems, Inc.  All rights reserved.
 # Copyright (c) 2023-2026 Jeffrey M. Squyres.  All rights reserved.
 # Copyright (c) 2025      Triad National Security, LLC.  All rights reserved.
+# Copyright (c) 2026      Yannik Ruefenacht.  All rights reserved.
 #
 # $COPYRIGHT$
 #
@@ -645,6 +646,9 @@ OMPI_MAN3 = \
         MPI_Wtime.3 \
         MPIX_Comm_ack_failed.3 \
         MPIX_Comm_agree.3 \
+        MPIX_Comm_create_nccl.3 \
+        MPIX_Comm_create_nvshmem.3 \
+        MPIX_Comm_create_stream_ordered.3 \
         MPIX_Comm_get_failed.3 \
         MPIX_Comm_iagree.3 \
         MPIX_Comm_ishrink.3 \

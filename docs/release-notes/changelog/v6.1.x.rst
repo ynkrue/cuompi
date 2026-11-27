@@ -8,6 +8,11 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- Added the ``gpu`` extension with C entry points for requesting NCCL,
+  NVSHMEM, or CUDA stream ordering on a new communicator. These
+  constructors currently report ``MPI_ERR_UNSUPPORTED_OPERATION``.
+  See :ref:`ompi-features-extension-gpu-label`.
+
 - The ULFM failure queries on an intercommunicator --
   ``MPIX_Comm_get_failed``, ``MPIX_Comm_ack_failed`` and
   ``MPIX_Comm_failure_get_acked`` -- now report and acknowledge the
