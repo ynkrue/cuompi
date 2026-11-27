@@ -32,6 +32,12 @@
 static void test_gpu_feature_inheritance(void);
 #endif
 
+#if !defined(MPI_ABI) && OMPI_BUILD_MPIEXT_GPU
+#include "ompi/mpiext/gpu/c/mpiext_gpu_c.h"
+#include "ompi/runtime/params.h"
+static void test_gpu_constructors(void);
+#endif
+
 static void test_rank_size(void);
 static void test_dup(void);
 static void test_compare(void);
@@ -62,6 +68,9 @@ int main(int argc, char *argv[])
     test_misc();
 #ifndef MPI_ABI
     test_gpu_feature_inheritance();
+#endif
+#if !defined(MPI_ABI) && OMPI_BUILD_MPIEXT_GPU
+    test_gpu_constructors();
 #endif
 
     int r = test_finalize();
@@ -405,5 +414,70 @@ static void test_gpu_feature_inheritance(void)
     }
     MPI_Comm_free(&parent);
     MPI_Comm_free_keyval(&keyval);
+}
+#endif
+
+#if !defined(MPI_ABI) && OMPI_BUILD_MPIEXT_GPU
+static MPI_Comm gpu_error_comm;
+static int gpu_error_code;
+
+static void test_gpu_error_handler(MPI_Comm *comm, int *code, ...)
+{
+    gpu_error_comm = *comm;
+    gpu_error_code = *code;
+}
+
+static void test_gpu_constructors(void)
+{
+    int (*const constructors[])(MPI_Comm, MPI_Comm *) = {
+        MPIX_Comm_create_nccl, MPIX_Comm_create_nvshmem, MPIX_Comm_create_stream_ordered
+    };
+    MPI_Comm parent = MPI_COMM_NULL;
+    int rc = MPI_Comm_dup(MPI_COMM_SELF, &parent);
+    test_verify("duplicate parent for GPU extension errors", MPI_SUCCESS == rc);
+    if (MPI_SUCCESS != rc) {
+        return;
+    }
+
+    MPI_Errhandler handler = MPI_ERRHANDLER_NULL;
+    rc = MPI_Comm_create_errhandler(test_gpu_error_handler, &handler);
+    test_verify("create GPU extension error handler", MPI_SUCCESS == rc);
+    if (MPI_SUCCESS != rc) {
+        MPI_Comm_free(&parent);
+        return;
+    }
+    rc = MPI_Comm_set_errhandler(parent, handler);
+    test_verify("set GPU extension error handler", MPI_SUCCESS == rc);
+    MPI_Errhandler_free(&handler);
+    if (MPI_SUCCESS != rc) {
+        MPI_Comm_free(&parent);
+        return;
+    }
+
+    for (size_t i = 0; i < sizeof(constructors) / sizeof(constructors[0]); ++i) {
+        MPI_Comm child = MPI_COMM_SELF;
+        gpu_error_comm = MPI_COMM_NULL;
+        gpu_error_code = MPI_SUCCESS;
+
+        rc = constructors[i](parent, &child);
+        test_verify("GPU constructor rejects unavailable feature",
+                    MPI_ERR_UNSUPPORTED_OPERATION == rc);
+        test_verify("GPU constructor clears output handle", MPI_COMM_NULL == child);
+        test_verify("GPU constructor reports error to parent handler",
+                    parent == gpu_error_comm && MPI_ERR_UNSUPPORTED_OPERATION == gpu_error_code);
+        test_verify("GPU constructor leaves parent feature state clear",
+                    0 == parent->c_gpu_features);
+    }
+
+    if (MPI_PARAM_CHECK) {
+        gpu_error_comm = MPI_COMM_NULL;
+        gpu_error_code = MPI_SUCCESS;
+        rc = MPIX_Comm_create_nccl(parent, NULL);
+        test_verify("GPU constructor rejects null output pointer", MPI_ERR_ARG == rc);
+        test_verify("GPU constructor reports null output error to parent handler",
+                    parent == gpu_error_comm && MPI_ERR_ARG == gpu_error_code);
+    }
+
+    MPI_Comm_free(&parent);
 }
 #endif
